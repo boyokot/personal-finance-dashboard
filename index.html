@@ -5652,6 +5652,10 @@ function markReminderPaid(row, btn){
     notifPinMissing('PIN belum diisi. Ketik 6 angka di kolom ini, lalu tekan Tandai lunas lagi.');
     return;
   }
+  if(!finSessionToken()){
+    finShowAuthGate('Sesi berakhir. Login ulang lalu tandai lunas lagi.');
+    return;
+  }
   var note = reminderNote(r.day, r.akun, r.kategori, month);
   var buttons = document.querySelectorAll('#notifList button');
   for(var i=0;i<buttons.length;i++) buttons[i].disabled = true;
@@ -5688,6 +5692,10 @@ function markReminderPaid(row, btn){
       notifSetMsg('Ditandai lunas bulan ini ✅', true);
     }).catch(function(e){
       restoreButtons();
+      if(e && e.code === 401){
+        finShowAuthGate('Sesi berakhir. Login ulang untuk memastikan status lunas.');
+        return;
+      }
       notifSetMsg('Status terkirim, tetapi verifikasi gagal: ' + ((e && e.message) ? e.message : 'jaringan') + '. Muat ulang untuk memastikan.', false);
     });
   }).catch(function(e){
