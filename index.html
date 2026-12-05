@@ -1050,7 +1050,7 @@ body.fin-auth-locked .fab, body.fab-hidden .fab, body[data-screen="rincian"] .fa
 }
 
 /* ===== form / modal ===== */
-#addModal, #angModal, #akunModal, #notifModal, #manageModal {
+#addModal, #angModal, #akunModal, #notifModal, #manageModal, #trxKatWrap {
   --form-bg: #f5f8f4;
   --form-sheet: #ffffff;
   --form-field: #f1f6ef;
@@ -1508,7 +1508,7 @@ body[data-tema="coral"] .hero-card { background: linear-gradient(135deg, #9b3048
       <div><strong>Keuangan Bukhori</strong><span>Data privat · sesi aman</span></div>
     </div>
     <h2 id="authTitle">Buka dashboard</h2>
-    <p class="auth-copy" id="authCopy">Masukkan PIN 6 angka untuk membuka data keuangan. PIN dikirim ke Apps Script dan tidak disimpan di perangkat ini.</p>
+    <p class="auth-copy" id="authCopy">Masukkan PIN 6 angka untuk membuka data keuangan. PIN dikirim ke Apps Script dan disimpan sementara di sesi browser ini agar transaksi tidak perlu PIN ulang.</p>
     <form id="authForm" onsubmit="finLogin(event)" novalidate>
       <label class="auth-field" for="authPin">
         <span aria-hidden="true">●</span>
@@ -2011,11 +2011,6 @@ body[data-tema="coral"] .hero-card { background: linear-gradient(135deg, #9b3048
       <div class="fin-chips fin-scroll" id="chipAkun"></div>
       <div class="fin-label" id="lblTujuan" style="display:none">Akun tujuan</div>
       <div class="fin-chips fin-scroll" id="chipTujuan" style="display:none"></div>
-      <div class="fin-label">PIN keamanan</div>
-      <div class="fin-pin" id="pinWrap">
-        <input aria-label="PIN 6 angka" autocomplete="off" id="fPin" inputmode="numeric" maxlength="6" type="password"/>
-        <div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div>
-      </div>
       <div aria-live="polite" id="formMsg" role="status"></div>
       <input id="fTipe" type="hidden" value="Pengeluaran"/>
       <input id="fKat" type="hidden" value=""/>
@@ -2120,7 +2115,9 @@ body[data-tema="coral"] .hero-card { background: linear-gradient(135deg, #9b3048
 
 <script>
 const FIN_SESSION_KEY = 'fin_session_v2';
-const APP_VERSION = 'v1.2.2';
+const FIN_PIN_KEY = 'fin_session_pin_v1';
+var FIN_PIN_MEMORY = '';
+const APP_VERSION = 'v1.2.3';
 let allTrx = [], opnameData = [], anggaranT1 = [], tabungData = [];
 let akunData = [], kategoriData = [], rencanaData = [], reminderData = [];
 let masterReady = false;
@@ -2147,7 +2144,7 @@ function finSessionData(){
     if(!raw) return null;
     var s = JSON.parse(raw);
     if(!s || !s.token) return null;
-    if(s.exp && Date.now() >= Number(s.exp)){ sessionStorage.removeItem(FIN_SESSION_KEY); return null; }
+    if(s.exp && Date.now() >= Number(s.exp)){ sessionStorage.removeItem(FIN_SESSION_KEY); finClearSessionPin(); return null; }
     return s;
   }catch(e){ return null; }
 }
@@ -2155,12 +2152,41 @@ function finSessionToken(){
   var s = finSessionData();
   return s ? String(s.token || '') : '';
 }
+function finSaveSessionPin(pin){
+  pin = String(pin || '').replace(/\D/g, '').slice(0, 6);
+  FIN_PIN_MEMORY = /^\d{6}$/.test(pin) ? pin : '';
+  try{
+    if(FIN_PIN_MEMORY) sessionStorage.setItem(FIN_PIN_KEY, FIN_PIN_MEMORY);
+    else sessionStorage.removeItem(FIN_PIN_KEY);
+  }catch(e){}
+}
+function finSessionPin(){
+  if(/^\d{6}$/.test(FIN_PIN_MEMORY)) return FIN_PIN_MEMORY;
+  try{
+    var pin = String(sessionStorage.getItem(FIN_PIN_KEY) || '').replace(/\D/g, '').slice(0, 6);
+    if(/^\d{6}$/.test(pin)) FIN_PIN_MEMORY = pin;
+    return /^\d{6}$/.test(pin) ? pin : '';
+  }catch(e){ return ''; }
+}
+function finClearSessionPin(){
+  FIN_PIN_MEMORY = '';
+  try{ sessionStorage.removeItem(FIN_PIN_KEY); }catch(e){}
+}
 function finSaveSession(j){
   var exp = Number(j && j.expiresAt) || (Date.now() + 6*60*60*1000);
   try{ sessionStorage.setItem(FIN_SESSION_KEY, JSON.stringify({token:j.token, exp:exp})); }catch(e){}
 }
 function finClearSession(){
   try{ sessionStorage.removeItem(FIN_SESSION_KEY); }catch(e){}
+  finClearSessionPin();
+}
+function finRequireSessionPin(){
+  var pin = finSessionPin();
+  if(/^\d{6}$/.test(pin)) return pin;
+  finClearSession();
+  if(typeof closeAdd === 'function') closeAdd();
+  finShowAuthGate('Sesi PIN tidak ditemukan. Login ulang sekali untuk melanjutkan.');
+  return '';
 }
 function finAuthMessage(text, ok){
   var el = document.getElementById('authMsg');
@@ -2203,7 +2229,7 @@ function finToggleSetup(show){
   if(title) title.textContent = isSetup ? 'Buat PIN pertama' : 'Buka dashboard';
   if(copy) copy.textContent = isSetup
     ? 'Masukkan kode setup sekali pakai dari Script Properties Apps Script, lalu tentukan PIN 6 angka. Kode hanya bisa dipakai sampai PIN berhasil dibuat.'
-    : 'Masukkan PIN 6 angka untuk membuka data keuangan. PIN dikirim ke Apps Script dan tidak disimpan di perangkat ini.';
+    : 'Masukkan PIN 6 angka untuk membuka data keuangan. PIN dikirim ke Apps Script dan disimpan sementara di sesi browser ini agar transaksi tidak perlu PIN ulang.';
   finAuthMessage('', false);
   var focus = document.getElementById(isSetup ? 'authSetupCode' : 'authPin');
   if(focus) setTimeout(function(){ try{ focus.focus(); }catch(e){} }, 40);
@@ -2343,6 +2369,7 @@ async function finLogin(ev){
     var j = await r.json();
     if(!j || !j.ok || !j.token) throw new Error((j && j.error) || 'PIN salah.');
     finSaveSession(j);
+    finSaveSessionPin(pin);
     if(pinEl) pinEl.value = '';
     finHideAuthGate();
     await loadAll();
@@ -2391,6 +2418,7 @@ async function finSetup(ev){
     var j = await r.json();
     if(!j || !j.ok || !j.token) throw new Error((j && j.error) || 'PIN gagal dibuat.');
     finSaveSession(j);
+    finSaveSessionPin(pin);
     if(codeEl) codeEl.value = '';
     if(pinEl) pinEl.value = '';
     if(pin2El) pin2El.value = '';
@@ -2424,6 +2452,11 @@ async function loadAll() {
   var badge = document.getElementById('refreshBadge');
   if(!finSessionToken()){
     finShowAuthGate('');
+    return false;
+  }
+  if(!finSessionPin()){
+    finClearSession();
+    finShowAuthGate('Silakan login ulang sekali setelah pembaruan agar PIN tidak perlu diketik saat transaksi.');
     return false;
   }
   if(loading){
@@ -4858,20 +4891,6 @@ function finOpenDate(ev){
   } catch(_) {}
 }
 
-/* ---- PIN ---- */
-function finPinSync(){
-  var inp = finEl('fPin'), wrap = finEl('pinWrap');
-  if(!inp || !wrap) return;
-  var v = (inp.value || '').replace(/\D/g, '').slice(0, 6);
-  if(inp.value !== v) inp.value = v;
-  var boxes = wrap.querySelectorAll('.box');
-  Array.prototype.forEach.call(boxes, function(b, i){
-    b.textContent = i < v.length ? '\u2022' : '';
-    b.classList.toggle('filled', i < v.length);
-    b.classList.toggle('act', i === v.length && document.activeElement === inp);
-  });
-}
-
 /* ---- buka / tutup ---- */
 function finNewRequestId(){
   try{ if(window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID(); }catch(e){}
@@ -4887,7 +4906,6 @@ function openAdd(){
   finDateLbl();
   if(finEl('fKet')) finEl('fKet').value = '';
   if(finEl('fNom')) finEl('fNom').value = '';
-  if(finEl('fPin')) finEl('fPin').value = '';
   if(finEl('fFoto')) finEl('fFoto').value = '';
   if(finEl('fKat')) finEl('fKat').value = '';
   if(finEl('fAkun')) finEl('fAkun').value = '';
@@ -4897,7 +4915,6 @@ function openAdd(){
   var d = finEl('btnDelete'); if(d) d.style.display = 'none';
   var t = finEl('addTitle'); if(t) t.textContent = 'Catat dulu biar gak boncos \ud83d\udcb8';
   finRenderSug();
-  finPinSync();
   finSetTipe('Pengeluaran', {resetKat:true});
   var m = finEl('addModal');
   if(m) m.classList.add('open');
@@ -4981,14 +4998,15 @@ function submitAdd(){
     finLoadEndpoint();
     return;
   }
-  var p = finPayload(finEl('fPin').value.trim());
+  var pin = finRequireSessionPin();
+  if(!pin) return;
+  var p = finPayload(pin);
   var foto = finEl('fFoto').files[0];
 
   if(!p.tanggal){ finMsg('Tanggal belum diisi.', false); return; }
   if(!p.keterangan){ finMsg('Keterangan belum diisi.', false); return; }
   if(!p.kategori){ finMsg('Pilih kategori dulu ya.', false); return; }
   if(!(p.nominal > 0)){ finMsg('Nominal harus lebih dari 0.', false); return; }
-  if(!/^\d{6}$/.test(p.pin)){ finMsg('Masukin PIN dulu ya', false); finEl('fPin').focus(); return; }
   if(p.tipe === 'Transfer' && p.akun === p.akunTujuan){ finMsg('Akun asal dan tujuan tidak boleh sama.', false); return; }
 
   var editing = !!(finEditingId || finEditingRow);
@@ -5015,6 +5033,10 @@ function submitAdd(){
             closeAdd();
             if(typeof loadAll === 'function') loadAll();
           }, 700);
+        } else if(j && j.code === 403){
+          finClearSession();
+          closeAdd();
+          finShowAuthGate('PIN sesi tidak valid. Login ulang untuk melanjutkan.');
         } else {
           finMsg('Gagal: ' + ((j && j.error) || 'tidak diketahui'), false);
         }
@@ -5026,8 +5048,8 @@ function submitAdd(){
   });
 }
 function submitDelete(){
-  var pin = finEl('fPin').value.trim();
-  if(!/^\d{6}$/.test(pin)){ finMsg('Masukin PIN dulu ya', false); finEl('fPin').focus(); return; }
+  var pin = finRequireSessionPin();
+  if(!pin) return;
   if(!finEditingId && !finEditingRow){ finMsg('Tidak ada transaksi yang dipilih.', false); return; }
   if(!confirm('Hapus transaksi ini? Tidak bisa dibatalkan.')) return;
   var btn = finEl('btnDelete');
@@ -5043,6 +5065,10 @@ function submitDelete(){
         finMsg('Terhapus. Memuat ulang...', true);
         finEditingId = ''; finEditingRow = 0; finRequestId = '';
         setTimeout(function(){ closeAdd(); if(typeof loadAll === 'function') loadAll(); }, 700);
+      } else if(j && j.code === 403){
+        finClearSession();
+        closeAdd();
+        finShowAuthGate('PIN sesi tidak valid. Login ulang untuk melanjutkan.');
       } else {
         finMsg('Gagal: ' + ((j && j.error) || 'tidak diketahui'), false);
       }
@@ -5086,9 +5112,6 @@ function openEdit(id, tgl, ket, nom, row){
   if(finEl('fTujuan')) finEl('fTujuan').value = it.tujuan || '';
   if(finEl('fFoto')) finEl('fFoto').value = '';
   finShowThumb(null);
-  // PIN tidak pernah disimpan atau diisi otomatis; pengguna memasukkan lagi saat menyimpan.
-  if(finEl('fPin')) finEl('fPin').value = '';
-  finPinSync();
   finMsg('', true);
   var b = finEl('btnSave'); if(b) b.textContent = 'Perbarui';
   var d = finEl('btnDelete'); if(d) d.style.display = 'flex';
@@ -5290,20 +5313,10 @@ document.addEventListener('DOMContentLoaded', function(){
   var foto = finEl('fFoto');
   if(foto) foto.addEventListener('change', function(){ finShowThumb(this.files[0] || null); });
 
-  var pin = finEl('fPin');
-  if(pin){
-    pin.addEventListener('input', finPinSync);
-    pin.addEventListener('focus', finPinSync);
-    pin.addEventListener('blur', finPinSync);
-  }
-  var pinWrap = finEl('pinWrap');
-  if(pinWrap) pinWrap.addEventListener('click', function(){ if(pin) pin.focus(); });
-
   window.addEventListener('resize', finSegMove);
   document.addEventListener('keydown', function(ev){ if(ev.key === 'Escape'){ if(finEl('katWrap').classList.contains('open')) finCloseKat(); } });
 
   finDateLbl();
-  finPinSync();
 });
 function finPackChip(el){
   if(!el) return;
@@ -6427,6 +6440,7 @@ function managePengingatDelete(row){
 function manageHelpHtml(){
   return '<div style="padding:4px 2px 18px;font-size:11px;line-height:1.65;color:var(--form-muted)">'
     + '<div class="manage-baseline" style="margin-bottom:12px"><strong>Versi aplikasi</strong><span>' + APP_VERSION + '</span></div>'
+    + '<p><strong>Changelog v1.2.3</strong><br>PIN tidak lagi diminta saat input transaksi karena sesi login sudah terautentikasi; PIN disimpan sementara di sesi browser. Latar sheet &ldquo;Semua kategori&rdquo; di halaman Transaksi juga diperbaiki agar tidak transparan.</p>'
     + '<p><strong>Changelog v1.2.2</strong><br>Nama akun dicocokkan tanpa membedakan huruf besar/kecil antara master Akun, Opname, dan transaksi. Akun Seabank kembali muncul di Beranda dan halaman Akun dengan saldo yang sama seperti Ringkasan.</p>'
     + '<p><strong>Changelog v1.2.1</strong><br>Tombol Tandai lunas dibuat lebih besar dan mudah disentuh, kolom PIN dipindah ke atas daftar, serta status lunas diverifikasi ulang ke server sebelum ditampilkan.</p>'
     + '<p><strong>Changelog v1.2.0</strong><br>Pengingat pembayaran rutin dengan lonceng notifikasi di Beranda. Halaman Data &amp; backup dan Ubah PIN dipisahkan dari Pengaturan agar tombol teknis tidak memenuhi halaman utama.</p>'
