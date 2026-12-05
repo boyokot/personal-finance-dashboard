@@ -2120,7 +2120,7 @@ body[data-tema="coral"] .hero-card { background: linear-gradient(135deg, #9b3048
 
 <script>
 const FIN_SESSION_KEY = 'fin_session_v2';
-const APP_VERSION = 'v1.2.1';
+const APP_VERSION = 'v1.2.2';
 let allTrx = [], opnameData = [], anggaranT1 = [], tabungData = [];
 let akunData = [], kategoriData = [], rencanaData = [], reminderData = [];
 let masterReady = false;
@@ -2438,14 +2438,17 @@ async function loadAll() {
       await finEnsureEndpoint();
     }
     var live = await finFetchData();
-    parseTransaksi(live.trx || []);
-    parseOpname(live.opname || []);
-    parseAnggaran(live.anggaran || []);
-    parseTabungan(live.tabungan || []);
     masterReady = Array.isArray(live.akun) && Array.isArray(live.kategori) && Array.isArray(live.rencana);
+    // Master akun harus dibaca lebih dulu agar nama akun dari Opname dan
+    // transaksi bisa disamakan tanpa peduli perbedaan huruf besar/kecil.
     parseAkun(Array.isArray(live.akun) ? live.akun : []);
     parseKategori(Array.isArray(live.kategori) ? live.kategori : []);
     parseRencana(Array.isArray(live.rencana) ? live.rencana : []);
+    parseTransaksi(live.trx || []);
+    finNormalizeTrxAkunNames();
+    parseOpname(live.opname || []);
+    parseAnggaran(live.anggaran || []);
+    parseTabungan(live.tabungan || []);
     window.__rawData = live;
     window.__masterReady = masterReady;
     window.__lastSync = new Date();
@@ -2508,13 +2511,32 @@ function parseTransaksi(rows) {
   }
 }
 
+function finNormAkunName(v){
+  return String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+function finCanonicalAkunName(name){
+  var raw = String(name || '').trim();
+  var key = finNormAkunName(raw);
+  if(!key) return '';
+  for(var i=0; i<akunData.length; i++){
+    if(finNormAkunName(akunData[i].nama) === key) return akunData[i].nama;
+  }
+  return raw;
+}
+function finNormalizeTrxAkunNames(){
+  (allTrx || []).forEach(function(t){
+    t.akun = finCanonicalAkunName(t.akun);
+    t.tujuan = finCanonicalAkunName(t.tujuan);
+  });
+}
+
 function parseOpname(rows) {
   opnameData = [];
   for (var i=1; i<rows.length; i++) {
     var r=rows[i]; if(r.length<4) continue;
-    var tgl=r[0], akun=r[1], actual=num(r[3]), diff=num(r[4])||0;
+    var tgl=r[0], akun=finCanonicalAkunName(r[1]), actual=num(r[3]), diff=num(r[4])||0;
     // Skip summary/blank rows (no valid akun name)
-    if(!akun || !akun.trim()) continue;
+    if(!akun) continue;
     // Skip rows where tgl is not a date (summary labels)
     var od=parseDate(tgl);
     if(!od) continue;
@@ -6405,6 +6427,7 @@ function managePengingatDelete(row){
 function manageHelpHtml(){
   return '<div style="padding:4px 2px 18px;font-size:11px;line-height:1.65;color:var(--form-muted)">'
     + '<div class="manage-baseline" style="margin-bottom:12px"><strong>Versi aplikasi</strong><span>' + APP_VERSION + '</span></div>'
+    + '<p><strong>Changelog v1.2.2</strong><br>Nama akun dicocokkan tanpa membedakan huruf besar/kecil antara master Akun, Opname, dan transaksi. Akun Seabank kembali muncul di Beranda dan halaman Akun dengan saldo yang sama seperti Ringkasan.</p>'
     + '<p><strong>Changelog v1.2.1</strong><br>Tombol Tandai lunas dibuat lebih besar dan mudah disentuh, kolom PIN dipindah ke atas daftar, serta status lunas diverifikasi ulang ke server sebelum ditampilkan.</p>'
     + '<p><strong>Changelog v1.2.0</strong><br>Pengingat pembayaran rutin dengan lonceng notifikasi di Beranda. Halaman Data &amp; backup dan Ubah PIN dipisahkan dari Pengaturan agar tombol teknis tidak memenuhi halaman utama.</p>'
     + '<p><strong>Changelog v1.1.6</strong><br>Bagian Tampilan di Pengaturan dihapus. Tema memakai Hijau, format angka ringkas, dan saldo selalu ditampilkan.</p>'
